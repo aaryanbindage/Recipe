@@ -137,7 +137,7 @@ const SITES = [
 ];
 
 const SPOON_KEY = "3f14bd5a4dc04ce99eb6db0e282b2dd0";
-const store = { meal: [], dummy: [] };   // preloaded, filtered locally
+const store = { meal: [], dummy: [], richa: [] };   // preloaded, filtered locally
 const cache = new Map();                 // id -> recipe for detail view
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -180,6 +180,29 @@ async function loadDummy() {
     area: m.cuisine, category: (m.mealType || []).join(", "), tags: (m.tags || []).join(" "),
     ingredients: m.ingredients, steps: m.instructions.join("\n"),
   })).filter(r => !r.ingredients.some(i => MEAT.test(i)) && !MEAT.test(r.title));
+}
+
+/* ---------- Vegan Richa ---------- */
+// Built by scripts/crawl_veganricha.py. Used with permission.
+// Browsers block fetch() of local files, so a page opened from disk uses the published data.
+const DATA = (location.protocol === "file:" ? "https://aaryanbindage.github.io/Recipe/" : "") + "data/";
+async function getData(file) {
+  const r = await fetch(DATA + file);
+  if (!r.ok) throw new Error(file + " " + r.status);
+  return r.json();
+}
+let richaSteps;   // every method, fetched once, when the first recipe is opened
+async function loadRichaSteps(url) {
+  richaSteps ??= getData("veganricha-steps.json").catch(e => { richaSteps = undefined; throw e; });
+  return ((await richaSteps)[url] || []).join("\n\n");
+}
+async function loadRicha() {
+  store.richa = (await getData("veganricha.json")).map(m => ({
+    id: "vr" + m.url, source: "Vegan Richa", title: m.title, link: m.url,
+    area: m.cuisine || "", category: m.minutes ? m.minutes + " min" : "",
+    tags: [m.course, m.keywords].filter(Boolean).join(" "), image: m.image, bigImage: m.bigImage,
+    ingredients: m.ingredients || [], loadSteps: () => loadRichaSteps(m.url),
+  }));
 }
 
 /* ---------- live searches ---------- */
@@ -234,7 +257,8 @@ async function search(term) {
   const words = term.toLowerCase().split(/\s+/).filter(Boolean);
   const live = [searchWikibooks(term), searchSpoonacular(term, SPOON_KEY), searchNinjas(term)];
   const liveRes = (await Promise.allSettled(live)).flatMap(r => r.status === "fulfilled" ? r.value : []);
-  const hits = [...store.meal, ...store.dummy].filter(r => matches(r, words)).concat(liveRes);
+  const hits = [...store.meal, ...store.dummy].filter(r => matches(r, words))
+    .concat(liveRes, store.richa.filter(r => matches(r, words)));
   hits.forEach(r => cache.set(r.id, r));
   const sources = [...new Set(hits.map(h => h.source))].join(", ");
   status(hits.length ? `${hits.length} results for “${term}” from ${sources}` : `Nothing found for “${term}”. Try another keyword or a site below.`);
@@ -242,7 +266,7 @@ async function search(term) {
     const inner = `${r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy">` : `<div class="ph">🥗</div>`}
       <span class="tag">${esc(r.source)}</span>
       <div class="b"><h3>${esc(r.title)}</h3><small>${esc([r.area, r.category].filter(Boolean).join(" · "))}</small></div>`;
-    return r.steps || !r.link
+    return r.steps || r.loadSteps || !r.link
       ? `<div class="card" data-id="${esc(r.id)}">${inner}</div>`
       : `<a class="card" href="${esc(r.link)}" target="_blank" rel="noopener">${inner}</a>`;
   }).join("");
@@ -250,19 +274,25 @@ async function search(term) {
     SITES.map(([n, u]) => `<a href="${u}${encodeURIComponent(term)}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join("");
 }
 
-function show(id) {
+async function show(id) {
   const r = cache.get(id), dlg = document.getElementById("dlg");
+  if (r.loadSteps && !r.steps) {
+    try { r.steps = await r.loadSteps(); } catch {}
+  }
+  const steps = r.steps || "See the original recipe for the instructions.";
+  if (dlg.open) return;
   dlg.innerHTML = `
     ${r.bigImage ? `<img src="${esc(r.bigImage)}" alt="">` : ""}
     <div class="in"><h2>${esc(r.title)}</h2>
     <small>${esc([r.source, r.area, r.category].filter(Boolean).join(" · "))}</small>
     <h3>Ingredients</h3><ul>${r.ingredients.map(i => `<li>${esc(i)}</li>`).join("")}</ul>
-    <h3>Instructions</h3><pre>${esc(r.steps)}</pre>
+    <h3>Instructions</h3><pre>${esc(steps)}</pre>
     <div class="actions">
     ${r.video ? `<a href="${esc(r.video)}" target="_blank" rel="noopener">▶ Watch video</a>` : ""}
     ${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">Original recipe ↗</a>` : ""}
     <a href="#" id="close">Close</a></div></div>`;
   dlg.showModal();
+  dlg.scrollTop = 0;   // opening focuses the first link, which scrolls long recipes down
   dlg.querySelector("#close").onclick = e => { e.preventDefault(); dlg.close(); };
 }
 
@@ -290,13 +320,13 @@ document.getElementById("results").onclick = e => {
 document.getElementById("dlg").onclick = e => { if (e.target.id === "dlg") e.target.close(); };
 
 (async () => {
-  await Promise.allSettled([loadMeals(), loadDummy()]);
+  await Promise.allSettled([loadMeals(), loadDummy(), loadRicha()]);
   const all = [...store.meal, ...store.dummy];
   const chips = new Set();
   all.forEach(r => { chips.add(r.area); (r.category || "").split(", ").forEach(c => chips.add(c)); });
   document.getElementById("chips").innerHTML = [...chips].filter(Boolean).sort()
     .map(c => `<button class="chip" type="button">${esc(c)}</button>`).join("");
-  status(`${all.length} vegetarian recipes preloaded. Searches also query Spoonacular, Wikibooks and API Ninjas.`);
+  status(`${all.length + store.richa.length} vegetarian recipes preloaded. Searches also query Spoonacular, Wikibooks and API Ninjas.`);
 })();
 </script>
 </body>

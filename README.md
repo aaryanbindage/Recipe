@@ -21,11 +21,24 @@ Open `index.html` in a browser. You need an internet connection because the reci
 | --- | --- | --- |
 | [TheMealDB](https://www.themealdb.com/api.php) | Preloaded on page load, searched locally | Keyword filter |
 | [DummyJSON](https://dummyjson.com/docs/recipes) | Preloaded on page load, searched locally | Keyword filter |
+| [Vegan Richa](https://www.veganricha.com/) | Collected ahead of time by a script, searched locally | Not needed, the site is all vegan |
 | [Spoonacular](https://spoonacular.com/food-api) | Live search on every query | `diet=vegetarian` |
 | [Wikibooks Cookbook](https://en.wikibooks.org/wiki/Cookbook:Table_of_Contents) | Live search on every query | Only pages tagged vegetarian or vegan |
 | [API Ninjas](https://api-ninjas.com/api/recipe) | Live search on every query | Keyword filter |
 
 The keyword filter (the `MEAT` regular expression in `index.html`) drops any recipe whose title or ingredients mention meat or fish, and TheMealDB's beef, chicken, lamb, pork, seafood and goat categories. It is a best guess, so check the ingredients of anything borderline.
+
+## Vegan Richa recipes
+
+`scripts/crawl_veganricha.py` reads the site's sitemap and collects each recipe into two files: `data/veganricha.json`, which loads with the page, and `data/veganricha-steps.json`, which loads when a recipe is opened. It needs only Python 3:
+
+```
+python3 scripts/crawl_veganricha.py
+```
+
+It waits four seconds between requests (faster runs get rate limited), stops if the site refuses a request, follows `robots.txt`, and skips pages that have not changed since the last run (tracked in `data/veganricha-state.json`). A GitHub Actions workflow runs it weekly and commits any changes.
+
+These recipes and photos are © Richa Hingle, used with permission. They are not covered by this project's MIT license, so ask her before reusing them: see her [copyright page](https://www.veganricha.com/copyright-and-disclaimers/).
 
 ## API keys
 
