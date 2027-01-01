@@ -11,6 +11,8 @@ Open `index.html` in a browser. You need an internet connection because the reci
 - One search box queries every source and merges the results.
 - Quick-search buttons and cuisine/category chips for browsing.
 - Click a card to see ingredients, instructions and a link to the original recipe or video.
+- Tick off ingredients and steps as you cook.
+- Scale a recipe from ½× to 4×. Ingredient amounts change; amounts and times in the instructions do not.
 - Each card shows which source it came from.
 - Light and dark theme, following the system setting.
 - After each search, link buttons open the same search on other recipe sites (Cookie and Kate, Minimalist Baker, Budget Bytes and others). These only link out; nothing is copied from those sites.
