@@ -89,9 +89,20 @@
   dialog h2 { margin:0 0 .2rem; font-size:1.5rem; }
   dialog small { color:var(--muted); }
   dialog h3 { margin:1.4rem 0 .5rem; font-size:.8rem; text-transform:uppercase; letter-spacing:.08em; color:var(--accent); }
-  dialog ul { margin:0; padding-left:1.2rem; columns:2 200px; }
+  dialog ul { columns:2 200px; }
   dialog li { margin-bottom:.25rem; break-inside:avoid; }
-  dialog pre { white-space:pre-wrap; font-family:inherit; line-height:1.65; margin:0; }
+  dialog ul, dialog ol { list-style:none; padding:0; margin:0; }
+  dialog label { display:flex; gap:.6rem; align-items:flex-start; cursor:pointer; }
+  dialog input[type=checkbox] { flex:none; width:1.1rem; height:1.1rem; margin:.15rem 0 0; padding:0; accent-color:var(--accent); color-scheme:light dark; cursor:pointer; }
+  dialog label:has(:checked) span { text-decoration:line-through; color:var(--muted); }
+  dialog ol { line-height:1.6; }
+  dialog ol li { margin-bottom:.7rem; }
+  dialog ol input[type=checkbox] { margin-top:.25rem; }
+  dialog li.head { font-weight:600; }
+  .scale { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; margin-top:1.2rem; }
+  .scale button { border:1px solid var(--line); background:var(--card); color:var(--ink); padding:.3rem .8rem; border-radius:999px; font-size:.9rem; }
+  .scale button[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:600; }
+  #scaleNote { margin:.6rem 0 0; font-size:.9rem; color:var(--muted); }
   dialog a { color:var(--accent); font-weight:600; text-decoration:none; }
   dialog a:hover { text-decoration:underline; }
   dialog .actions { margin-top:1.4rem; display:flex; gap:1rem; flex-wrap:wrap; }
@@ -274,25 +285,114 @@ async function search(term) {
     SITES.map(([n, u]) => `<a href="${u}${encodeURIComponent(term)}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join("");
 }
 
+/* ---------- scaling ---------- */
+// Scales the amounts in one ingredient line, leaving times, dimensions, percentages and can sizes alone.
+const VULGAR = { "½":1/2, "⅓":1/3, "⅔":2/3, "¼":1/4, "¾":3/4, "⅕":1/5, "⅖":2/5, "⅗":3/5, "⅘":4/5, "⅙":1/6, "⅚":5/6, "⅛":1/8, "⅜":3/8, "⅝":5/8, "⅞":7/8 };
+const NUM = "(?:\\d+\\s*(?:and\\s+|&\\s*)?[" + Object.keys(VULGAR).join("") + "]|[" + Object.keys(VULGAR).join("") + "]" +
+  "|(?:\\d+(?:\\s+and\\s+|\\s*&\\s*|\\s+|-))?\\d+\\s?[\\/⁄]\\s?\\d+|\\d+\\.\\d+|\\.\\d+|\\d+)";
+const AMOUNT = new RegExp(`(${NUM})(?:(\\s*(?:-|–|—|to|or)\\s*)(${NUM}))?`, "gi");
+const PACK = "(?:cans?|tins?|bags?|packages?|packets?|packs?|pkgs?|jars?|box(?:es)?|blocks?|bars?|cartons?|containers?|bottles?|tubs?|sachets?)";
+const WEIGHT = "(?:fl\\.?\\s*oz|oz|ounces?|g|gms?|grams?|kg|ml|lbs?|pounds?)\\b\\.?";
+const NOT_AMOUNT = /^\s*-?\s*(?:(?:mins?|minutes?|hours?|hrs?|secs?|seconds?|days?|weeks?|months?|degrees?|percent|times|spice|grain|ingredient)\b|[%°]|(?:st|nd|rd|th)\b|[x×]\s*\d+(?:\.\d+)?\s*-?(?:["”″]|inch|cm))/i;
+const LENGTH = /^\s*-?\s*(?:inch(?:es)?\b|cm\b|mm\b|["”″])/i;
+const NOT_BEFORE = /(?:\b(?:into|notes?|step|for|type|grade)|[x×])\s*$/i;
+const PACK_SIZE = new RegExp(`^\\s*-?\\s*${WEIGHT}\\s*\\)?\\s*-?\\s*${PACK}\\b`, "i");
+const IN_PACK = new RegExp(`\\b${PACK}\\s*[(,]*\\s*(?:about\\s+|approx\\.?\\s+)?$`, "i");
+const IS_WEIGHT = new RegExp(`^\\s*-?\\s*${WEIGHT}`, "i");
+const EACH = new RegExp(`^\\s*${WEIGHT}\\s+each\\b`, "i");
+const METRIC = /^\s*(?:g|gms?|grams?|kg|ml|l|litres?|liters?)\b/i;
+const PLURAL_UNIT = /^(\s*)(cup|teaspoon|tablespoon|ounce|pound|clove)s?\b/i;
+
+function toNumber(t) {
+  let n = 0;
+  t = t.replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/, c => { n += VULGAR[c]; return " "; })
+       .replace(/(\d+)\s?[\/⁄]\s?(\d+)/, (_, a, b) => { n += a / b; return " "; });
+  return n + Number((t.match(/\d*\.?\d+/) || [0])[0]);
+}
+function formatAmount(n, metric) {
+  if (metric || n >= 20) return String(n >= 10 ? Math.round(n) : Number(n.toFixed(2)));
+  const whole = Math.floor(n + 0.01), rest = n - whole;
+  if (rest < 0.01) return String(whole);
+  for (const d of [2, 3, 4, 5, 6, 8, 12, 16]) {
+    const a = Math.round(rest * d);
+    if (a && Math.abs(rest - a / d) < 0.005) return (whole ? whole + " " : "") + a + "/" + d;
+  }
+  return String(Number(n.toFixed(2)));
+}
+function scaleLine(line, by) {
+  if (by === 1) return line;
+  let out = "", last = 0, countEnd = -1;   // countEnd: where the last scaled number ended
+  for (const m of line.matchAll(AMOUNT)) {
+    const start = m.index, end = start + m[0].length, before = line.slice(0, start), after = line.slice(end);
+    const low = toNumber(m[1]), high = m[3] ? toNumber(m[3]) : low;
+    if (!high || !isFinite(low + high) || /[\w.#]$/.test(before) || NOT_AMOUNT.test(after) || NOT_BEFORE.test(before)) continue;
+    if (LENGTH.test(after) && before.trim()) continue;
+    if (EACH.test(after) || (IS_WEIGHT.test(after) && IN_PACK.test(before))) continue;
+    if (PACK_SIZE.test(after)) {
+      // "1 (14 oz) can" already scaled the 1; "14 oz can" has no count, so add one.
+      if (countEnd >= 0 && /^[\s(x×-]*$/.test(line.slice(countEnd, start))) continue;
+      out += line.slice(last, start) + formatAmount(by) + " × " + m[0];
+      last = end;
+      continue;
+    }
+    const metric = METRIC.test(after);
+    out += line.slice(last, start) + formatAmount(low * by, metric) + (m[3] ? m[2] + formatAmount(high * by, metric) : "");
+    last = countEnd = end;
+    const unit = after.match(PLURAL_UNIT);
+    if (unit) {
+      out += unit[1] + unit[2] + (high * by > 1 ? "s" : "");
+      last = end + unit[0].length;
+    }
+  }
+  return out + line.slice(last);
+}
+/* ---------- end scaling ---------- */
+
+const SCALES = [[0.5, "½×"], [1, "1×"], [2, "2×"], [3, "3×"], [4, "4×"]];
+const progress = new Map();   // recipe id -> { scale, done }, kept until the page is closed
+
+const check = (key, text, done) =>
+  `<label><input type="checkbox" data-key="${key}"${done.has(key) ? " checked" : ""}><span>${esc(text)}</span></label>`;
+
 async function show(id) {
   const r = cache.get(id), dlg = document.getElementById("dlg");
   if (r.loadSteps && !r.steps) {
     try { r.steps = await r.loadSteps(); } catch {}
   }
-  const steps = r.steps || "See the original recipe for the instructions.";
+  const steps = (r.steps || "See the original recipe for the instructions.").split(/\r?\n/).map(t => t.trim()).filter(Boolean);
   if (dlg.open) return;
+  if (!progress.has(id)) progress.set(id, { scale: 1, done: new Set() });
+  const state = progress.get(id);
+  const canScale = r.ingredients.some(i => scaleLine(i, 2) !== i);
+  const isHeading = t => /^[^.]{1,80}:$/.test(t) || /^step\s*\d+\W*$/i.test(t);
   dlg.innerHTML = `
     ${r.bigImage ? `<img src="${esc(r.bigImage)}" alt="">` : ""}
     <div class="in"><h2>${esc(r.title)}</h2>
     <small>${esc([r.source, r.area, r.category].filter(Boolean).join(" · "))}</small>
-    <h3>Ingredients</h3><ul>${r.ingredients.map(i => `<li>${esc(i)}</li>`).join("")}</ul>
-    <h3>Instructions</h3><pre>${esc(steps)}</pre>
+    ${canScale ? `<div class="scale" role="group" aria-label="Scale recipe"><small>Scale</small>
+      ${SCALES.map(([n, t]) => `<button type="button" data-scale="${n}">${t}</button>`).join("")}</div>
+      <p id="scaleNote">Ingredient amounts are scaled. Amounts and cooking times in the instructions are for the original recipe.</p>` : ""}
+    <h3>Ingredients</h3><ul>${r.ingredients.map((t, i) => `<li>${check("i" + i, t, state.done)}</li>`).join("")}</ul>
+    <h3>Instructions</h3><ol>${steps.map((t, i) => isHeading(t) || !r.steps
+      ? `<li class="head">${esc(t)}</li>` : `<li>${check("s" + i, t, state.done)}</li>`).join("")}</ol>
     <div class="actions">
     ${r.video ? `<a href="${esc(r.video)}" target="_blank" rel="noopener">▶ Watch video</a>` : ""}
     ${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">Original recipe ↗</a>` : ""}
     <a href="#" id="close">Close</a></div></div>`;
+  const applyScale = () => {
+    dlg.querySelectorAll("ul span").forEach((el, i) => { el.textContent = scaleLine(r.ingredients[i], state.scale); });
+    dlg.querySelectorAll("[data-scale]").forEach(b => b.setAttribute("aria-pressed", Number(b.dataset.scale) === state.scale));
+    dlg.querySelector("#scaleNote").hidden = state.scale === 1;
+  };
+  if (canScale) {
+    applyScale();
+    dlg.querySelector(".scale").onclick = e => {
+      if (e.target.dataset.scale) { state.scale = Number(e.target.dataset.scale); applyScale(); }
+    };
+  }
+  dlg.onchange = e => { state.done[e.target.checked ? "add" : "delete"](e.target.dataset.key); };
   dlg.showModal();
-  dlg.scrollTop = 0;   // opening focuses the first link, which scrolls long recipes down
+  dlg.scrollTop = 0;   // opening focuses the first control, which can scroll long recipes down
   dlg.querySelector("#close").onclick = e => { e.preventDefault(); dlg.close(); };
 }
 
